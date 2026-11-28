@@ -96,6 +96,7 @@ final class MediaController: ObservableObject {
     private func poll() {
         // Only talk to players that are already open, so we never launch them by accident.
         let candidates = [Source.spotify, .music].filter { isRunning($0) }
+        debugLog("poll: running players = \(candidates.map { $0.rawValue })")
         if candidates.isEmpty { apply(nil); return }
         let preferred = source
         queue.async { [weak self] in
@@ -183,6 +184,8 @@ final class MediaController: ObservableObject {
         p.waitUntilExit()
 
         let errText = String(decoding: errData, as: UTF8.self)
+        let outPreview = String(String(decoding: outData, as: UTF8.self).prefix(160))
+        debugLog("osascript[\(source.prefix(28).replacingOccurrences(of: "\n", with: " "))] exit=\(p.terminationStatus) out=\(outPreview) err=\(errText.prefix(200))")
         let denied = errText.contains("-1743") || errText.contains("Not authorized")
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
@@ -281,6 +284,27 @@ final class MediaController: ObservableObject {
         end try
     end tell
     """
+}
+
+// MARK: - Debug log (~/Library/Logs/DynamicIsland.log), repeated lines are skipped
+
+private let logLock = NSLock()
+private var lastLogLines: [String: String] = [:]
+
+func debugLog(_ message: String) {
+    let key = String(message.prefix(40))
+    logLock.lock()
+    defer { logLock.unlock() }
+    guard lastLogLines[key] != message else { return }
+    lastLogLines[key] = message
+    let line = "\(Date()) \(message)\n"
+    FileHandle.standardError.write(Data(line.utf8))
+    let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DynamicIsland.log")
+    if let h = try? FileHandle(forWritingTo: url) {
+        h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
+    } else {
+        try? Data(line.utf8).write(to: url)
+    }
 }
 
 extension NSImage {
