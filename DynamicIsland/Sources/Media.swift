@@ -250,10 +250,10 @@ final class MediaController: ObservableObject {
     private static let spotifyScript = """
     tell application "Spotify"
         try
-            set st to player state as string
-            if st is "stopped" then return "stopped"
-            set ct to current track
-            return st & "|~|" & (name of ct) & "|~|" & (artist of ct) & "|~|" & (album of ct) & "|~|" & (artwork url of ct) & "|~|" & ((duration of ct) as string) & "|~|" & ((player position) as string)
+            set playerStateText to player state as string
+            if playerStateText is "stopped" then return "stopped"
+            set theTrack to current track
+            return playerStateText & "|~|" & (name of theTrack) & "|~|" & (artist of theTrack) & "|~|" & (album of theTrack) & "|~|" & (artwork url of theTrack) & "|~|" & ((duration of theTrack) as string) & "|~|" & ((player position) as string)
         on error
             return "error"
         end try
@@ -263,14 +263,14 @@ final class MediaController: ObservableObject {
     private static let musicScript = """
     tell application "Music"
         try
-            set st to player state as string
-            if st is "stopped" then return "stopped"
-            set ct to current track
-            set d to 0
+            set playerStateText to player state as string
+            if playerStateText is "stopped" then return "stopped"
+            set theTrack to current track
+            set trackLength to 0
             try
-                set d to duration of ct
+                set trackLength to duration of theTrack
             end try
-            return st & "|~|" & (name of ct) & "|~|" & (artist of ct) & "|~|" & (album of ct) & "|~|" & "" & "|~|" & (d as string) & "|~|" & ((player position) as string)
+            return playerStateText & "|~|" & (name of theTrack) & "|~|" & (artist of theTrack) & "|~|" & (album of theTrack) & "|~|" & "" & "|~|" & (trackLength as string) & "|~|" & ((player position) as string)
         on error
             return "error"
         end try
