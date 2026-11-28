@@ -312,6 +312,17 @@ struct MediaPanel: View {
                     .frame(height: 32)
                 }
             }
+        } else if media.needsPermission {
+            VStack(spacing: 10) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 24))
+                    .foregroundColor(.orange)
+                Text("Allow Dynamic Island to control Music / Spotify")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(Color.white.opacity(0.75))
+                Button("Open Automation Settings") { MediaController.openAutomationSettings() }
+                    .buttonStyle(ChipStyle())
+            }
         } else {
             VStack(spacing: 10) {
                 Image(systemName: "music.note")

@@ -30,9 +30,9 @@ final class MediaController: ObservableObject {
     @Published private(set) var artwork: NSImage?
     @Published private(set) var accent: Color = .white
     @Published private(set) var showActivity = false
+    @Published private(set) var needsPermission = false
 
     private let queue = DispatchQueue(label: "island.media", qos: .userInitiated)
-    private var compiled: [String: NSAppleScript] = [:] // only touched on `queue`
     private var timer: Timer?
     private var lastPlaying = Date.distantPast
     private var trackKey = ""
@@ -82,7 +82,7 @@ final class MediaController: ObservableObject {
         guard let s = source else { return }
         let src = "tell application \"\(s.rawValue)\" to \(command)"
         queue.async { [weak self] in
-            _ = self?.run(src, cacheKey: nil)
+            _ = self?.osascript(src)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.poll() }
         }
     }
@@ -148,7 +148,7 @@ final class MediaController: ObservableObject {
 
     private func fetch(_ s: Source) -> TrackInfo? {
         let src = s == .spotify ? Self.spotifyScript : Self.musicScript
-        guard let out = run(src, cacheKey: s.rawValue)?.stringValue else { return nil }
+        guard let out = osascript(src) else { return nil }
         let parts = out.components(separatedBy: "|~|")
         guard parts.count >= 7 else { return nil }
         func num(_ str: String) -> Double {
@@ -161,20 +161,59 @@ final class MediaController: ObservableObject {
                          artURL: parts[4], duration: dur, position: num(parts[6]))
     }
 
-    /// Must be called on `queue`.
-    private func run(_ source: String, cacheKey: String?) -> NSAppleEventDescriptor? {
-        var script: NSAppleScript?
-        if let key = cacheKey { script = compiled[key] }
-        if script == nil {
-            guard let s = NSAppleScript(source: source) else { return nil }
-            var compileError: NSDictionary?
-            guard s.compileAndReturnError(&compileError) else { return nil }
-            if let key = cacheKey { compiled[key] = s }
-            script = s
+    /// Runs AppleScript through /usr/bin/osascript (safe off the main thread). Call on `queue`.
+    private func osascript(_ source: String) -> String? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-"]
+        let input = Pipe(), output = Pipe(), errors = Pipe()
+        p.standardInput = input
+        p.standardOutput = output
+        p.standardError = errors
+        do { try p.run() } catch { return nil }
+
+        input.fileHandleForWriting.write(Data(source.utf8))
+        try? input.fileHandleForWriting.close()
+
+        // Never let a frozen player hang the poller.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 4) { if p.isRunning { p.terminate() } }
+
+        let outData = output.fileHandleForReading.readDataToEndOfFile()
+        let errData = errors.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+
+        let errText = String(decoding: errData, as: UTF8.self)
+        let denied = errText.contains("-1743") || errText.contains("Not authorized")
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            if denied { if !self.needsPermission { self.needsPermission = true } }
+            else if p.terminationStatus == 0, self.needsPermission { self.needsPermission = false }
         }
-        var error: NSDictionary?
-        let result = script!.executeAndReturnError(&error)
-        return error == nil ? result : nil
+        guard p.terminationStatus == 0 else { return nil }
+        return String(decoding: outData, as: UTF8.self).trimmingCharacters(in: .newlines)
+    }
+
+    /// Turns osascript's `«data PNGf89504E47…»` output back into bytes.
+    private static func decodeAppleScriptData(_ s: String) -> Data? {
+        guard let start = s.range(of: "«data "),
+              let end = s.range(of: "»", options: .backwards),
+              start.upperBound < end.lowerBound else { return nil }
+        let hex = s[start.upperBound..<end.lowerBound].dropFirst(4) // skip type code, e.g. "PNGf"
+        var data = Data(capacity: hex.count / 2)
+        var i = hex.startIndex
+        while i < hex.endIndex {
+            let j = hex.index(i, offsetBy: 2, limitedBy: hex.endIndex) ?? hex.endIndex
+            guard let byte = UInt8(hex[i..<j], radix: 16) else { return nil }
+            data.append(byte)
+            i = j
+        }
+        return data
+    }
+
+    static func openAutomationSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     // MARK: Artwork
@@ -190,7 +229,7 @@ final class MediaController: ObservableObject {
             }.resume()
         case .music:
             queue.async { [weak self] in
-                let data = self?.run(Self.musicArtworkScript, cacheKey: "music-artwork")?.data
+                let data = self?.osascript(Self.musicArtworkScript).flatMap { Self.decodeAppleScriptData($0) }
                 let img = data.flatMap { NSImage(data: $0) }
                 DispatchQueue.main.async { self?.setArtwork(img, key: key) }
             }
